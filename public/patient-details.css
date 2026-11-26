@@ -1,0 +1,68 @@
+.patient-masked-id {
+  display: inline-block;
+  color: #46666c;
+  margin-block-start: .3rem;
+  font-size: .875rem;
+}
+.patient-profile-card > div { min-width: 0; }
+.patient-profile-card p { overflow-wrap: anywhere; }
+.portal-next-step {
+  width: 100%;
+  display: grid;
+  gap: .35rem;
+  text-align: start;
+  border: 1px solid #9ddacf;
+  border-radius: 1rem;
+  background: #e1f3eb;
+  color: #174b44;
+  padding: 1rem;
+  margin-block-end: 1.25rem;
+  cursor: pointer;
+}
+.portal-next-step b { font-size: 1rem; }
+.portal-next-step span, .portal-next-step small { font-size: .875rem; }
+.portal-journey > progress { width: 100%; height: .625rem; accent-color: #278a75; }
+.portal-step-legend {
+  list-style: none;
+  margin: .75rem 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: .6rem 1rem;
+  color: #325951;
+  font-size: .875rem;
+}
+.portal-step-kind {
+  vertical-align: middle;
+  display: inline-block;
+  width: .625rem;
+  height: .625rem;
+  margin-inline-end: .375rem;
+  border-radius: 50%;
+  background: #6d797b;
+}
+.portal-step-kind[data-kind="aligner"] { background: #8c64b7; }
+.portal-step-kind[data-kind="scan"] { background: #237f9b; }
+.portal-step-kind[data-kind="visit"] { background: #397b55; }
+.portal-step-kind[data-kind="final"] { background: #ac6725; }
+.portal-filter-chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-block: .5rem 1rem; }
+.portal-filter-chips:empty { display: none; }
+.portal-filter-chip {
+  min-height: 2.25rem;
+  padding: .3rem .8rem;
+  border: 1px solid #b7dcd1;
+  border-radius: 2rem;
+  background: #edf8f3;
+  color: #245d51;
+  font-size: .875rem;
+  cursor: pointer;
+}
+.portal-filter-chip span { margin-inline-start: .375rem; }
+.portal-lesson { touch-action: pan-y; }
+.portal-lesson:focus-visible, .portal-next-step:focus-visible, .portal-filter-chip:focus-visible {
+  outline: 2px solid #168276;
+  outline-offset: 3px;
+}
+.login-help { margin-block-start: 1rem; color: #395b5d; font-size: .9rem; line-height: 1.85; }
+.login-help summary { cursor: pointer; font-weight: 700; }
+.login-help a { color: #17695d; text-decoration: underline; }

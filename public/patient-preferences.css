@@ -1,0 +1,92 @@
+.patient-preferences fieldset {
+  min-inline-size: 0;
+  margin: 18px 0;
+  padding: 14px 16px;
+  border: 1px solid #dceae6;
+  border-radius: 14px;
+}
+
+.patient-preferences legend {
+  padding-inline: 6px;
+  font-size: .92rem;
+  font-weight: 700;
+}
+
+.patient-preference-options,
+.patient-quick-action-grid,
+.patient-preferences-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+
+.patient-preferences .patient-preference-options label,
+.patient-preferences .patient-preference-switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  margin-block: 2px;
+}
+
+.patient-preferences input[type="radio"],
+.patient-preferences input[type="checkbox"] {
+  width: auto;
+  min-width: auto;
+  height: 17px;
+  margin: 0;
+  accent-color: #287f78;
+}
+
+.patient-reminder-time {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin-top: 12px;
+}
+
+.patient-preferences .patient-reminder-time input {
+  width: auto;
+  min-width: 112px;
+}
+
+.patient-preferences [data-patient-preferences-status][data-error] {
+  color: #a12030;
+}
+
+.patient-quick-action-grid a {
+  display: inline-flex;
+  align-items: center;
+  text-decoration: none;
+}
+
+.patient-scan-reminder {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  border: 1px solid #aad5cc;
+  background: #edf8f5;
+}
+
+.patient-scan-reminder[hidden],
+.patient-reminder-time[hidden] {
+  display: none;
+}
+
+.patient-scan-reminder p {
+  margin: 4px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.patient-scan-reminder button {
+  flex-shrink: 0;
+}
+
+@media (max-width: 560px) {
+  .patient-quick-action-grid > * {
+    flex: 1 1 42%;
+    justify-content: center;
+  }
+}

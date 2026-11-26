@@ -38,6 +38,35 @@ function fail(message: string, status = 400) { return json({ error: message }, s
 function sql<T = DbRow>(query: string, ...values: unknown[]) { return db().prepare(query).bind(...values).first<T>(); }
 function all<T = DbRow>(query: string, ...values: unknown[]) { return db().prepare(query).bind(...values).all<T>().then(r => r.results); }
 function exec(query: string, ...values: unknown[]) { return db().prepare(query).bind(...values).run(); }
+type PatientPreferences = { scanSetup: "manual" | "scanbox-pro"; reminderTime: string | null };
+async function readPatientPreferences(userId: string) {
+  const stored = await sql<PatientPreferences>(
+    "SELECT scan_setup AS scanSetup, reminder_time AS reminderTime FROM patient_preferences WHERE user_id=?",
+    userId,
+  );
+  return json({ preferences: stored ?? { scanSetup: "manual", reminderTime: null } });
+}
+async function savePatientPreferences(userId: string, body: DbRow) {
+  const { scanSetup, reminderTime } = body;
+  const setupChanged = Object.hasOwn(body, "scanSetup");
+  const reminderChanged = Object.hasOwn(body, "reminderTime");
+  if (!setupChanged && !reminderChanged) return fail("مقداری برای تغییر وارد نشده است.");
+  if (setupChanged && scanSetup !== "manual" && scanSetup !== "scanbox-pro") {
+    return fail("روش عکس‌برداری معتبر نیست.");
+  }
+  if (reminderChanged && reminderTime !== null && (
+    typeof reminderTime !== "string" || !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(reminderTime)
+  )) return fail("ساعت یادآوری معتبر نیست.");
+  await exec(
+    `INSERT INTO patient_preferences (user_id, scan_setup, reminder_time)
+     VALUES (?,?,?)
+     ON CONFLICT(user_id) DO UPDATE SET
+       scan_setup=CASE WHEN ? THEN excluded.scan_setup ELSE patient_preferences.scan_setup END,
+       reminder_time=CASE WHEN ? THEN excluded.reminder_time ELSE patient_preferences.reminder_time END`,
+    userId, scanSetup ?? "manual", reminderTime ?? null, Number(setupChanged), Number(reminderChanged),
+  );
+  return readPatientPreferences(userId);
+}
 function token() { const b = new Uint8Array(32); crypto.getRandomValues(b); return Array.from(b, x => x.toString(16).padStart(2, "0")).join(""); }
 async function hash(value: string) { const digest = await crypto.subtle.digest("SHA-256", encoder.encode(value)); return Array.from(new Uint8Array(digest), x => x.toString(16).padStart(2, "0")).join(""); }
 async function passwordHash(password: string, salt: string) { const key = await crypto.subtle.importKey("raw", encoder.encode(password), "PBKDF2", false, ["deriveBits"]); const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: encoder.encode(salt), iterations: PASSWORD_ITERATIONS, hash: "SHA-256" }, key, 256); return Array.from(new Uint8Array(bits), x => x.toString(16).padStart(2, "0")).join(""); }
@@ -143,6 +172,10 @@ export async function GET(request: Request) { try {
   if (op?.startsWith("admin.")) return await adminGet(db(), user, op, url);
   if (!user) return fail("لطفاً وارد حساب شوید", 401);
   if (op === "me") return json({ user: publicUser(user) });
+  if (op === "patient.preferences") {
+    if (user.role !== "patient") return fail("این تنظیمات برای حساب بیمار است.", 403);
+    return await readPatientPreferences(user.id);
+  }
   if (op === "portal.capabilities") return json({ version: 1, intake: true, replies: true, urgentScans: true });
   if (op === "patients") { if (user.role !== "doctor") return fail("دسترسی مجاز نیست", 403); const patients = await all("SELECT u.id,u.name,u.email,u.username,u.created_at,p.phone,p.personal_completed_at,p.activated_at,p.treatment_type,p.aligner_count,p.next_scan_at,p.next_visit_at,(SELECT f.id FROM patient_files f WHERE f.patient_id=u.id AND f.category='face' AND f.mime LIKE 'image/%' ORDER BY f.created_at DESC LIMIT 1) AS face_file_id,(SELECT f.id FROM patient_files f WHERE f.patient_id=u.id AND f.category='oral' AND f.mime LIKE 'image/%' ORDER BY f.created_at DESC LIMIT 1) AS oral_file_id FROM users u LEFT JOIN patient_profiles p ON p.user_id=u.id WHERE u.role='patient' AND u.doctor_id=? AND u.deleted_at IS NULL ORDER BY u.created_at DESC", user.id); return json({ patients }); }
   if (op === "notifications") { const rows = await all("SELECT id,kind,title,body,created_at,read_at FROM notifications WHERE user_id=? ORDER BY created_at DESC LIMIT 50", user.id); return json({ notifications: rows }); }
@@ -157,6 +190,13 @@ export async function GET(request: Request) { try {
     if (op === "patient.record" && user.role !== "doctor") return fail("دسترسی مجاز نیست", 403);
     const profile = await sql("SELECT " + PERSONAL_COLUMNS + (user.role === "doctor" ? ",doctor_note,plan_note" : "") + " FROM patient_profiles WHERE user_id=?", patientId);
     const files = await all("SELECT id,category,name,size,mime,description,created_at,uploaded_by FROM patient_files WHERE patient_id=?" + (user.role === "patient" ? " AND category IN ('oral','face','opg','cbct','faceScan','dentalScan')" : "") + " ORDER BY created_at DESC", patientId);
+    if (user.role === "patient" && user.doctor_id) {
+      const doctor = await sql<{name: string}>(
+        "SELECT name FROM users WHERE id=? AND role='doctor' AND disabled=0 AND deleted_at IS NULL",
+        user.doctor_id,
+      );
+      return json({ profile, files, doctorName: doctor?.name ?? null });
+    }
     return json({ profile, files });
   }
   if (op === "messages") { const rows = await all("SELECT m.id,m.sender_id,m.kind,m.body,m.created_at,m.read_at,m.reply_to_id,m.scan_id,m.subject,r.body AS reply_body,r.sender_id AS reply_sender_id FROM (SELECT * FROM messages WHERE patient_id=? ORDER BY created_at DESC,id DESC LIMIT 200) m LEFT JOIN messages r ON r.id=m.reply_to_id AND r.patient_id=m.patient_id ORDER BY m.created_at,m.id", patientId); return json({ messages: rows }); }
@@ -201,6 +241,10 @@ export async function POST(request: Request) { try {
   if (user.role === "admin") return fail("برای امور درمانی وارد حساب پزشک شوید",403);
   if (typeof op === "string") checkDoctorAccess(user,op);
   if (op === "invite") { if (user.role !== "doctor") return fail("دسترسی مجاز نیست", 403); const email = normalizedEmail(body.email), name = safeName(body.name); if (!validEmail(email) || name.length < 2) return fail("نام و ایمیل بیمار را وارد کنید"); if (await sql("SELECT id FROM users WHERE email=?", email)) return fail("این ایمیل قبلاً ثبت شده است", 409); const raw = token(), now = Date.now(); await exec("INSERT INTO invites (token_hash,doctor_id,email,patient_name,expires_at,used_at) VALUES (?,?,?,?,?,NULL)", await hash(raw), user.id, email, name, now + WEEK); return json({ invite: raw, expiresAt: now + WEEK }, 201); }
+  if (op === "patient.preferences") {
+    if (user.role !== "patient") return fail("این تنظیمات برای حساب بیمار است.", 403);
+    return await savePatientPreferences(user.id, body);
+  }
   if (op === "settings") { const settings = body.settings as Record<string, unknown> | undefined; if (!settings || ["messages", "scans", "roadmap"].some(k => typeof settings[k] !== "boolean")) return fail("تنظیمات معتبر نیست"); await exec("UPDATE notification_settings SET messages=?,scans=?,roadmap=? WHERE user_id=?", settings.messages ? 1 : 0, settings.scans ? 1 : 0, settings.roadmap ? 1 : 0, user.id); return json({ ok: true }); }
   if (op === "notifications.read") { await exec("UPDATE notifications SET read_at=? WHERE user_id=? AND read_at IS NULL", Date.now(), user.id); return json({ ok: true }); }
   const patientId = typeof body.patientId === "string" ? body.patientId : ""; const patient = await requirePatient(user, patientId); if (!patient) return fail("پرونده پیدا نشد", 404);

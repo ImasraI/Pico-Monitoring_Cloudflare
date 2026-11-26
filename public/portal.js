@@ -5,7 +5,7 @@ window.PicoPortal = (() => {
   const icon = name => '<svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="'+({education:'M12 5c-3-2-6-2-9-1v15c3-1 6-1 9 1 3-2 6-2 9-1V4c-3-1-6-1-9 1Zm0 0v15',store:'M5 7h14l1 14H4L5 7Zm3 0V5a4 4 0 0 1 8 0v2',urgent:'M12 8v5m0 4h.01M10.3 3.8 2.2 18a2 2 0 0 0 1.7 3h16.2a2 2 0 0 0 1.7-3L13.7 3.8a2 2 0 0 0-3.4 0Z'})[name]+'"/></svg>';
   let pathObserver;
   let h, schema, catalog, caps = {}, record, key, section = 0, review = false, dirty = false, reply = null, urgent = '', itemIndex = 0;
-  let mediaType = '', search = '', topic = '', categories = new Set(), sort = 'reco', cart = new Map(), previewUrls = [];
+  let mediaType = '', search = '', topic = '', categories = new Set(), sort = 'reco', cart = new Map();
   const identity = new Set(['patient_name', 'med_name', 'med_birth']);
   const id = () => h.state.user.role === 'patient' ? h.state.user.id : h.state.patientId;
   const rerender = () => h.state.user.role === 'doctor' ? h.renderDetail() : h.renderPatient();
@@ -26,6 +26,11 @@ window.PicoPortal = (() => {
   }
   function intakeCard() {
     return `<section class="portal-intake-card"><div><span class="portal-eyebrow">پرونده سلامت من</span><h2>قدم‌به‌قدم، پرونده‌ات را کامل کن</h2><p>${record ? `${num(record.answered)} از ${num(record.total)} پاسخ ثبت شده${record.submittedAt ? ' · ارسال‌شده برای پزشک' : ' · پیش‌نویس'}` : caps.intake ? 'پاسخ‌ها را ذخیره کنید و هر زمان خواستید ادامه دهید.' : 'پرسشنامه تکمیلی هنوز فعال نشده است.'}</p>${record ? `<progress value="${record.answered}" max="${record.total}" aria-label="پیشرفت پرونده"></progress>` : ''}</div>${button('intake', record?.submittedAt ? 'مرور و ویرایش پرونده' : 'تکمیل پرسشنامه', '', 'primary')}</section>`;
+  }
+  function intakeSummaryButton() {
+    return record?.revision
+      ? button('intake-summary', 'خلاصهٔ پرونده برای متخصص')
+      : '';
   }
   function home() {
     return `<div class="portal-shortcuts">${button('education','<span>'+icon('education')+'</span><b>آموزش و مراقبت</b><small>راهنماهای درمان</small>')}${button('store','<span>'+icon('store')+'</span><b>فروشگاه</b><small>لوازم مراقبت</small>')}${button('urgent','<span>'+icon('urgent')+'</span><b>گزارش فوری با تصویر</b><small>ارسال برای پزشک</small>')}</div>`;
@@ -99,15 +104,93 @@ window.PicoPortal = (() => {
     if(item.type==='video') {const url=new URL(item.url,location.origin);if(url.protocol!=='https:')throw Error('نشانی ویدئو معتبر نیست');h.modal(item.title,`<p>${esc(item.description)}</p><a class=primary href="${esc(url.href)}" target=_blank rel=noopener>مشاهده ویدئو در منبع اصلی</a>`);return;}
     const slides=item.slides || []; if (!slides.length) return;
     itemIndex=Math.max(0,Math.min(index,slides.length-1));
-    h.modal(item.title,`<div class="portal-lesson" data-lesson="${esc(item.id)}"><p>${esc(slides[itemIndex].text)}</p>${slides[itemIndex].image ? `<img src="${esc(slides[itemIndex].image)}" alt="${esc(slides[itemIndex].alt || item.title)}">` : ''}<div class="row">${button('lesson-prev','قبلی',`data-id="${esc(item.id)}" ${itemIndex===0?'disabled':''}`)}<span>${num(itemIndex+1)} / ${num(slides.length)}</span>${button('lesson-next','بعدی',`data-id="${esc(item.id)}" ${itemIndex===slides.length-1?'disabled':''}`)}</div></div>`);
+    h.modal(item.title,`<div class="portal-lesson" data-lesson="${esc(item.id)}" tabindex="-1"><p>${esc(slides[itemIndex].text)}</p>${slides[itemIndex].image ? `<img src="${esc(slides[itemIndex].image)}" alt="${esc(slides[itemIndex].alt || item.title)}">` : ''}<div class="row">${button('lesson-prev','قبلی',`data-id="${esc(item.id)}" ${itemIndex===0?'disabled':''}`)}<span aria-live="polite">${num(itemIndex+1)} / ${num(slides.length)}</span>${button('lesson-next','بعدی',`data-id="${esc(item.id)}" ${itemIndex===slides.length-1?'disabled':''}`)}</div></div>`);
+    document.querySelector('.portal-lesson')?.focus();
   }
+  function navigateLesson(direction) {
+    const viewer = document.querySelector('#modal-body .portal-lesson');
+    if (viewer) lesson(viewer.dataset.lesson, itemIndex + direction);
+  }
+  document.addEventListener('keydown', event => {
+    if (!event.target.closest('.portal-lesson') || !['ArrowLeft', 'ArrowRight'].includes(event.key)) return;
+    event.preventDefault();
+    navigateLesson(event.key === 'ArrowLeft' ? 1 : -1);
+  });
+  let touchStart = null;
+  document.addEventListener('touchstart', event => {
+    const point = event.changedTouches[0];
+    touchStart = event.target.closest('.portal-lesson') ? { x: point.clientX, y: point.clientY } : null;
+  }, { passive: true });
+  document.addEventListener('touchend', event => {
+    const start = touchStart;
+    touchStart = null;
+    if (!start || !event.target.closest('.portal-lesson')) return;
+    const point = event.changedTouches[0], dx = point.clientX - start.x, dy = point.clientY - start.y;
+    if (Math.abs(dx) > 45 && Math.abs(dx) > 1.5 * Math.abs(dy)) navigateLesson(dx > 0 ? 1 : -1);
+  }, { passive: true });
   function storeItems() { const items=catalog.store.products.filter(item => !categories.size || categories.has(item.category)); return [...items].sort((a,b)=>sort==='price'?a.price-b.price:sort==='popular'?(b.popularity||0)-(a.popularity||0):(a.order||0)-(b.order||0)); }
+  function activeFilters() {
+    return [...categories].map(category => button('remove-filter', `${esc(category)} <span aria-hidden="true">×</span>`,
+      `data-category="${esc(category)}" aria-label="حذف فیلتر ${esc(category)}"`, 'portal-filter-chip')).join('');
+  }
+  function updateStoreFilters() {
+    document.querySelectorAll('[data-store-category]').forEach(input => { input.checked = categories.has(input.value); });
+    document.querySelector('#portal-active-filters').innerHTML = activeFilters();
+    document.querySelector('#portal-store-results').innerHTML = storeResults();
+  }
   function storeResults() { const items=storeItems(); return `<p class="muted">${num(items.length)} کالا</p><div class="portal-catalog-grid">${items.map(item=>`<article><small>${esc(item.category)}</small><h3>${esc(item.title)}</h3><p>${esc(item.description)}</p><b>${num(item.price)} تومان</b>${button('cart-add','افزودن به سبد',`data-id="${esc(item.id)}"`)}</article>`).join('')}</div>${items.length?'':'<div class="portal-empty"><span aria-hidden="true">▱</span><h3>هنوز کالایی در این بخش عرضه نشده است</h3><p>پس از ثبت کالاهای واقعی، می‌توانید آن‌ها را بررسی و به سبد اضافه کنید.</p></div>'}`; }
-  function storeHtml() { return `<section class="portal-catalog-head"><span class="portal-eyebrow">همراه مراقبت روزانه</span><h2>فروشگاه پیکو</h2><p>لوازم مراقبت و نگهداری ارتودنسی</p></section><section class="panel"><div class="row">${button('kit','پیشنهادهای مراقبتی')}${button('cart',`سبد انتخاب‌ها (${num([...cart.values()].reduce((a,b)=>a+b,0))})`)}</div><details class="portal-filters"><summary>فیلتر دسته‌بندی</summary><div class="portal-options">${catalog.store.categories.map(value=>`<label><input type="checkbox" data-store-category value="${esc(value)}" ${categories.has(value)?'checked':''}>${esc(value)}</label>`).join('')}</div>${button('reset-filters','پاک کردن فیلترها')}</details><label for="portal-sort">مرتب‌سازی</label><select id="portal-sort">${[['reco','پیشنهاد پیکو'],['popular','محبوب‌ترین'],['price','قیمت: کم به زیاد']].map(([value,label])=>`<option value="${value}" ${sort===value?'selected':''}>${label}</option>`).join('')}</select><div id="portal-store-results">${storeResults()}</div></section>`; }
+  function cartLabel() { return `سبد انتخاب‌ها (${num([...cart.values()].reduce((a,b)=>a+b,0))})`; }
+  function storeHtml() {
+    return `<section class="portal-catalog-head"><h2>فروشگاه پیکو</h2><p>لوازم مراقبت و نگهداری ارتودنسی</p></section>
+      <section class="panel">
+        <div class="row">${button('kit','پیشنهادهای مراقبتی')}${button('cart',cartLabel(),'id="portal-cart-button"')}</div>
+        <details class="portal-filters">
+          <summary>فیلتر دسته‌بندی</summary>
+          <div class="portal-options">${catalog.store.categories.map(value=>`<label><input type="checkbox" data-store-category value="${esc(value)}" ${categories.has(value)?'checked':''}>${esc(value)}</label>`).join('')}</div>
+          ${button('reset-filters','پاک کردن فیلترها')}
+        </details>
+        <div id="portal-active-filters" class="portal-filter-chips" aria-label="فیلترهای اعمال‌شده">${activeFilters()}</div>
+        <label for="portal-sort">مرتب‌سازی</label>
+        <select id="portal-sort">${[['reco','پیشنهاد پیکو'],['popular','محبوب‌ترین'],['price','قیمت: کم به زیاد']].map(([value,label])=>`<option value="${value}" ${sort===value?'selected':''}>${label}</option>`).join('')}</select>
+        <div id="portal-store-results" aria-live="polite">${storeResults()}</div>
+      </section>`;
+  }
   function cartHtml() { const rows=[...cart].map(([idValue,quantity])=>({item:catalog.store.products.find(i=>i.id===idValue),quantity})).filter(row=>row.item); return `<div class="portal-cart">${rows.length?rows.map(({item,quantity})=>`<article><b>${esc(item.title)}</b><p>${num(quantity)} عدد · ${num(item.price*quantity)} تومان</p>${button('cart-remove','کم کردن',`data-id="${esc(item.id)}"`)}${button('cart-add','اضافه کردن',`data-id="${esc(item.id)}"`)}</article>`).join(''):'<p>سبد شما خالی است.</p>'}<p>مجموع: ${num(rows.reduce((sum,row)=>sum+row.item.price*row.quantity,0))} تومان</p><small class="muted">امکان ثبت سفارش و پرداخت هنوز فعال نشده است.</small></div>`; }
+  const stepKinds = { aligner: 'تعویض الاینر', scan: 'اسکن پیگیری', visit: 'ویزیت حضوری', final: 'پایان درمان', custom: 'مرحلهٔ درمان' };
+  function stepStatus(step) {
+    if (step.completed_at) return { kind: 'done', label: 'انجام‌شده' };
+    if (step.paused_at) return { kind: 'paused', label: 'متوقف' };
+    if (h.state.scans.some(scan => scan.step_id === step.id && scan.status === 'new')) {
+      return { kind: 'paused', label: 'در انتظار بررسی پزشک' };
+    }
+    if (Date.now() < DantoRewards.start(step)) return { kind: 'future', label: 'در پیش رو' };
+    return { kind: 'ready', label: 'قابل پیگیری' };
+  }
   function roadmap(original) {
-    if (h.state.rewards?.mode === 'adult' || !h.state.steps.length) return original;
-    return `<div class="portal-journey"><div class="portal-journey-title"><span>مسیر لبخند تو</span><b>${num(h.state.steps.filter(s=>s.completed_at).length)} از ${num(h.state.steps.length)} قدم</b></div><div class="portal-path">${h.state.steps.map((step,index)=>`<div class="portal-node-row n${index%4}"><button class="portal-node ${step.completed_at?'done':step.paused_at?'paused':Date.now()<DantoRewards.start(step)?'future':'ready'}" data-portal="step" data-id="${esc(step.id)}" aria-label="${esc(step.title)}${step.completed_at?'، انجام‌شده':''}"><span>${step.completed_at?'✓':num(index+1)}</span></button><div><b>${esc(step.title)}</b><small>${h.date(step.due_at)}</small><span>${step.completed_at?'انجام‌شده':step.paused_at?'متوقف':Date.now()<DantoRewards.start(step)?'در پیش رو':'مشاهده مرحله'}</span></div></div>`).join('')}</div></div>`;
+    const { steps, rewards } = h.state;
+    if (rewards?.mode === 'adult' || !steps.length) return original;
+    const completed = steps.filter(step => step.completed_at).length;
+    const next = steps.find(step => !step.completed_at && !step.paused_at);
+    const legend = Object.entries(stepKinds).map(([kind, label]) =>
+      `<li><span class="portal-step-kind" data-kind="${kind}"></span>${label}</li>`).join('');
+    return `<div class="portal-journey">
+      ${next ? `<button type="button" class="portal-next-step" data-portal="step" data-id="${esc(next.id)}">
+        <small>مرحلهٔ بعدی · ${h.date(next.due_at)}</small><b>${esc(next.title)}</b>
+        <span>${stepStatus(next).label}</span>
+      </button>` : ''}
+      <div class="portal-journey-title"><span>مسیر لبخند تو</span><b>${num(completed)} از ${num(steps.length)} قدم</b></div>
+      <progress value="${completed}" max="${steps.length}" aria-label="پیشرفت مسیر درمان"></progress>
+      <ul class="portal-step-legend" aria-label="راهنمای نوع مرحله">${legend}</ul>
+      <div class="portal-path">${steps.map((step,index)=>{
+        const status = stepStatus(step);
+        const kind = Object.hasOwn(stepKinds, step.event_type) ? step.event_type : 'custom';
+        return `<div class="portal-node-row n${index % 4}">
+          <button class="portal-node ${status.kind}" data-portal="step" data-id="${esc(step.id)}"
+            aria-label="${esc(step.title)}، ${status.label}">${step.completed_at?'✓':num(index+1)}</button>
+          <div><b>${esc(step.title)}</b><small><span class="portal-step-kind" data-kind="${kind}"></span>${stepKinds[kind]} · ${h.date(step.due_at)}</small><span>${status.label}</span></div>
+        </div>`;
+      }).join('')}</div>
+    </div>`;
   }
   function stepModal(stepId) {
     const steps=h.state.steps,index=steps.findIndex(s=>s.id===stepId); if(index<0)return;
@@ -119,9 +202,18 @@ window.PicoPortal = (() => {
     return `${message.reply_to_id ? `<button type="button" class="portal-quote" data-portal="jump-message" data-id="${esc(message.reply_to_id)}"><small>در پاسخ به</small><span>${esc(message.reply_body || 'پیام پیشین در دسترس نیست')}</span></button>` : ''}${message.scan_id ? button('linked-scan','مشاهده تصاویر گزارش',`data-id="${esc(message.scan_id)}"`,'link-btn') : ''}`;
   }
   function messageActions(message) { return caps.replies ? button('reply','پاسخ',`data-id="${esc(message.id)}"`,'portal-reply') : ''; }
-  function composer() { return `${reply ? `<div class="portal-reply-preview"><small>در پاسخ به</small><p>${esc(reply.body)}</p>${button('cancel-reply','لغو پاسخ')}</div>` : ''}${h.state.user.role==='patient' ? button('urgent','گزارش فوری همراه تصویر','','link-btn') : ''}`; }
-  function scanIntro() {
-    return `<section class="panel portal-scan-guide">${urgent ? `<div class="portal-urgent-banner"><b>گزارش فوری</b><p>${esc(urgent)}</p>${button('cancel-urgent','لغو گزارش فوری')}</div>` : ''}<details open><summary>قبل از ارسال تصویر</summary><ol><li>دست‌ها و لنز دوربین را تمیز کنید و در محیط روشن قرار بگیرید.</li><li>دوربین را ثابت نگه دارید و نمای خواسته‌شده توسط پزشک را ثبت کنید.</li><li>واضح بودن عکس را بررسی کنید؛ در صورت نیاز تصویر دیگری انتخاب کنید.</li></ol><p>می‌توانید از دوربین گوشی یا تصاویر موجود استفاده کنید. برای وضعیت پزشکی اورژانسی از خدمات اورژانس استفاده کنید.</p></details></section>`;
+  function replyPreview() {
+    return reply ? `<div class="portal-reply-preview"><small>در پاسخ به</small><p>${esc(reply.body)}</p>${button('cancel-reply','لغو پاسخ')}</div>` : '';
+  }
+  function composer() {
+    return `<div data-reply-preview>${replyPreview()}</div>${h.state.user.role==='patient' ? button('urgent','گزارش فوری همراه تصویر','','link-btn') : ''}`;
+  }
+  function showReply() {
+    const selector = h.state.user.role === 'patient' ? '#patient-content' : '#detail-content';
+    const form = document.querySelector(selector + ' #message-form');
+    if (!form) return;
+    form.querySelector('[data-reply-preview]').innerHTML = replyPreview();
+    form.querySelector('textarea')?.focus();
   }
   function roadmapLayout(calendar,heading,content) { return h.state.rewards?.mode==='adult' ? calendar+heading+content : heading+content+'<details class="panel portal-calendar"><summary>تقویم درمان</summary>'+calendar+'</details>'; }
   function drawPath(path) {
@@ -134,9 +226,6 @@ window.PicoPortal = (() => {
   }
   function afterRender() {
     pathObserver?.disconnect();const path=document.querySelector('.portal-path');if(path){drawPath(path);pathObserver=new ResizeObserver(()=>drawPath(path));pathObserver.observe(path);}
-    previewUrls.forEach(URL.revokeObjectURL);previewUrls=[];
-    const scanForm=document.querySelector('#scan-form');
-    if(scanForm && urgent) {scanForm.querySelector('.scan-step-choice')?.remove();scanForm.querySelector('p.muted')?.remove();scanForm.insertAdjacentHTML('afterbegin',`<input type="hidden" name="urgentSubject" value="${esc(urgent)}">`);}
   }
   async function render(view,root) { if(!['intake','education','store'].includes(view))return false;root.innerHTML=view==='intake'?intakeHtml():view==='education'?educationHtml():storeHtml();return true; }
   document.addEventListener('input',event=>{if(event.target.closest('#portal-intake-form')){dirty=true;collect();const status=document.querySelector('#portal-save-status');if(status)status.textContent='تغییرهای این بخش هنوز ذخیره نشده‌اند.';}if(event.target.id==='portal-search'){search=event.target.value;document.querySelector('#portal-catalog-results').innerHTML=educationResults();}});
@@ -148,9 +237,12 @@ window.PicoPortal = (() => {
     if(field){dirty=true;collect();}
     if(el.id==='portal-media-type'){mediaType=el.value;document.querySelector('#portal-catalog-results').innerHTML=educationResults();}
     if(el.id==='portal-topic'){topic=el.value;document.querySelector('#portal-catalog-results').innerHTML=educationResults();}
-    if(el.hasAttribute('data-store-category')){el.checked?categories.add(el.value):categories.delete(el.value);document.querySelector('#portal-store-results').innerHTML=storeResults();}
+    if(el.hasAttribute('data-store-category')){
+      el.checked ? categories.add(el.value) : categories.delete(el.value);
+      document.querySelector('#portal-active-filters').innerHTML = activeFilters();
+      document.querySelector('#portal-store-results').innerHTML = storeResults();
+    }
     if(el.id==='portal-sort'){sort=el.value;document.querySelector('#portal-store-results').innerHTML=storeResults();}
-    if(el.matches('#scan-form input[type=file]')) {el.parentElement.querySelector('.portal-upload-preview')?.remove();const file=el.files[0];if(file){const url=URL.createObjectURL(file);previewUrls.push(url);const img=document.createElement('img');img.className='portal-upload-preview';img.alt='پیش‌نمایش تصویر انتخاب‌شده';img.src=url;el.parentElement.append(img);}}
   });
   document.addEventListener('submit',async event=>{
     if(!['portal-intake-form','portal-urgent-form'].includes(event.target.id))return;
@@ -161,25 +253,45 @@ window.PicoPortal = (() => {
     const el=event.target.closest('[data-portal]');if(!el || !h)return;event.preventDefault();event.stopImmediatePropagation();if(el.disabled)return;
     const action=el.dataset.portal;el.disabled=true;
     try {
-      if(['intake','education','store'].includes(action)){if(action==='intake')review=Boolean(record?.submittedAt);h.state.user.role==='doctor'?h.state.detailTab='intake':h.state.patientView=action;await rerender();}
+      if(['intake','intake-summary','education','store'].includes(action)){
+        const intake = action.startsWith('intake');
+        if (intake) review = action === 'intake-summary' || Boolean(record?.submittedAt);
+        if (h.state.user.role === 'doctor') h.state.detailTab = 'intake';
+        else h.state.patientView = intake ? 'intake' : action;
+        await rerender();
+      }
       else if(['save','previous','review','submit-intake','section','missing'].includes(action)) {await save(action==='submit-intake');if(action==='previous')section=Math.max(0,section-1);if(action==='review'||action==='submit-intake')review=true;if(action==='section'){section=Number(el.dataset.index);review=false;}if(action==='missing'){const index=schema.sections.findIndex(s=>s.items.some(q=>record.missing.includes(q.id)));section=Math.max(0,index);review=false;}if(action==='save')h.state.user.role==='doctor'?h.state.detailTab='record':h.state.patientView='home';await rerender();h.toast(action==='submit-intake'?(h.state.user.role==='doctor'?'پرونده ثبت شد.':'پرونده برای پزشک ارسال شد.'):'پاسخ‌ها ذخیره شدند.');}
       else if(action==='edit'){review=false;await rerender();}
       else if(action==='reload-intake'){record=await h.api('patient.intake',null,{patientId:id()});dirty=false;await rerender();}
       else if(action==='step')stepModal(el.dataset.id);
-      else if(action==='reply'){reply=h.state.messages.find(m=>m.id===el.dataset.id);await rerender();document.querySelector('#message-form textarea')?.focus();}
-      else if(action==='cancel-reply'){reply=null;await rerender();}
+      else if(action==='reply'){reply=h.state.messages.find(m=>m.id===el.dataset.id);showReply();}
+      else if(action==='cancel-reply'){reply=null;showReply();}
       else if(action==='jump-message'){const target=document.getElementById('message-'+el.dataset.id);if(target){target.scrollIntoView({block:'center',behavior:'smooth'});target.classList.add('portal-highlight');setTimeout(()=>target.classList.remove('portal-highlight'),1800);}else h.toast('پیام مرجع در فهرست اخیر موجود نیست.');}
       else if(action==='linked-scan'){const scan=h.state.scans.find(s=>s.id===el.dataset.id);if(scan)h.modal('تصاویر گزارش فوری',`<div class="scan-thumbs">${scan.images.map(i=>`<a href="${h.imageUrl(i.id)}" target="_blank" rel="noopener"><img src="${h.imageUrl(i.id)}" alt="تصویر گزارش"></a>`).join('')}</div>`);else h.toast('این اسکن در فهرست اخیر موجود نیست.');}
       else if(action==='urgent'){if(!caps.urgentScans)h.modal('گزارش فوری','<p>گزارش تصویری هنوز فعال نشده است. می‌توانید از بخش پیام‌ها با پزشک تماس بگیرید.</p>');else h.modal('گزارش فوری همراه تصویر','<form id="portal-urgent-form"><label for="urgent-subject">موضوع و شرح مشکل</label><textarea id="urgent-subject" minlength="3" maxlength="300" required placeholder="مشکل را کوتاه توضیح دهید"></textarea><p class="muted">در مرحله بعد، تصویر را انتخاب می‌کنید. گزارش پس از ارسال موفق تصویر ثبت می‌شود. این سامانه جایگزین خدمات اورژانس نیست.</p><button class="primary">ادامه و انتخاب تصویر</button></form>');}
       else if(action==='cancel-urgent'){urgent='';await h.renderPatient();}
       else if(action==='lesson')lesson(el.dataset.id);
       else if(action==='lesson-prev'||action==='lesson-next')lesson(el.dataset.id,itemIndex+(action==='lesson-next'?1:-1));
-      else if(action==='reset-filters'){categories.clear();await rerender();}
-      else if(action==='cart-add'||action==='cart-remove'){const item=catalog.store.products.find(i=>i.id===el.dataset.id);if(item){const quantity=(cart.get(item.id)||0)+(action==='cart-add'?1:-1);quantity>0?cart.set(item.id,Math.min(quantity,99)):cart.delete(item.id);h.modal('سبد انتخاب‌ها',cartHtml());}}
+      else if(action==='reset-filters'){categories.clear();updateStoreFilters();}
+      else if(action==='remove-filter'){
+        categories.delete(el.dataset.category);
+        updateStoreFilters();
+        (document.querySelector('#portal-active-filters button') || document.querySelector('.portal-filters summary'))?.focus();
+      }
+      else if(action==='cart-add'||action==='cart-remove'){
+        const item=catalog.store.products.find(i=>i.id===el.dataset.id);
+        if(item){
+          const quantity=(cart.get(item.id)||0)+(action==='cart-add'?1:-1);
+          quantity>0 ? cart.set(item.id,Math.min(quantity,99)) : cart.delete(item.id);
+          const cartButton = document.querySelector('#portal-cart-button');
+          if (cartButton) cartButton.textContent = cartLabel();
+          h.modal('سبد انتخاب‌ها',cartHtml());
+        }
+      }
       else if(action==='cart')h.modal('سبد انتخاب‌ها',cartHtml());
       else if(action==='kit'){const items=catalog.store.recommendations.filter(item=>item.treatmentType===h.state.profile?.treatment_type);h.modal('پیشنهادهای مراقبتی',items.length?items.map(item=>`<p>${esc(item.text)}</p>`).join(''):'<p>هنوز پیشنهادی برای برنامه درمان شما ثبت نشده است. انتخاب لوازم درمانی را با پزشک هماهنگ کنید.</p>');}
     }catch(error){h.showError(error);}finally{el.disabled=false;}
   });
   window.addEventListener('beforeunload',event=>{if(dirty){event.preventDefault();event.returnValue='';}});
-  return {init,load,home,intakeCard,render,roadmap,roadmapLayout,messageExtras,messageActions,composer,scanIntro,afterRender,replyId:()=>reply?.id||null,messageSent:()=>{reply=null;},scanSent:()=>{const wasUrgent=Boolean(urgent);urgent='';return wasUrgent;}};
+  return {init,load,home,intakeCard,intakeSummaryButton,render,roadmap,roadmapLayout,messageExtras,messageActions,composer,afterRender,urgentSubject:()=>urgent,clearUrgent:()=>{urgent="";},replyId:()=>reply?.id||null,messageSent:()=>{reply=null;},scanSent:()=>{const wasUrgent=Boolean(urgent);urgent='';return wasUrgent;}};
 })();

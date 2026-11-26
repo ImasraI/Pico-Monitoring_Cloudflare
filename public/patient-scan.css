@@ -1,0 +1,118 @@
+.patient-scan-prep,
+.patient-scan-form {
+  margin-block: 1rem;
+}
+
+.patient-scan-heading,
+.patient-scan-subnav,
+.patient-scan-submit,
+.patient-scan-slot-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .6rem;
+}
+
+.patient-scan-heading { justify-content: space-between; }
+.patient-scan-heading h2,
+.patient-scan-heading p { margin: 0; }
+.patient-scan-prep ol { margin-block-end: 0; line-height: 1.9; padding-inline-start: 1.5rem; }
+.patient-scan-dialog .patient-scan-submit { margin-block-start: .8rem; }
+
+.patient-scan-slots,
+.patient-scan-full-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(14rem, 100%), 1fr));
+  gap: .8rem;
+}
+
+.patient-scan-slot {
+  min-inline-size: 0;
+  margin: 0;
+  padding: .7rem;
+  border: 1px solid #cee5e1;
+  border-radius: 1rem;
+}
+
+.patient-scan-slot legend { padding-inline: .35rem; font-weight: 650; }
+.patient-scan-upload { display: inline-flex; align-items: center; cursor: pointer; }
+.patient-scan-slot-actions button,
+.patient-scan-upload { min-height: 44px; }
+.patient-scan-slot-actions:has(input:focus-visible) .patient-scan-upload { outline: 2px solid #14655c; outline-offset: 3px; }
+.patient-scan-filename { margin: .5rem 0; overflow-wrap: anywhere; font-size: .85em; }
+.patient-scan-status { color: #7b2c21; margin-block: .7rem; }
+.patient-scan-status:empty { display: none; }
+.patient-scan-submit { margin-block-start: .9rem; }
+
+.patient-scan-slot img {
+  display: block;
+  width: 100%;
+  max-height: 14rem;
+  margin-block-start: .6rem;
+  border-radius: .65rem;
+  object-fit: contain;
+  background: #eff7f6;
+}
+
+.patient-scan-slot [hidden],
+.patient-scan-dialog [hidden] { display: none; }
+
+.patient-scan-sr {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+  border: 0;
+}
+
+.patient-scan-history-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
+  gap: .8rem;
+  margin-block-start: .8rem;
+}
+
+.patient-scan-history-card {
+  display: flex;
+  align-items: center;
+  gap: .75rem;
+  min-width: 0;
+  padding: .75rem;
+  color: #143c3c;
+  background: #f5fbfa;
+  border: 1px solid #cee5e1;
+  border-radius: .85rem;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.patient-scan-history-card:hover,
+.patient-scan-history-card:focus-visible { border-color: #357970; }
+.patient-scan-history-card img { flex: none; max-width: 34%; object-fit: contain; border-radius: .45rem; background: #e4f1ef; }
+.patient-scan-history-card > span { display: grid; gap: .2rem; overflow-wrap: anywhere; }
+.patient-scan-history-card small { color: #416762; }
+
+.patient-scan-dialog {
+  box-sizing: border-box;
+  width: min(46rem, calc(100vw - 1.5rem));
+  max-height: calc(100dvh - 1.5rem);
+  margin: auto;
+  padding: 1.1rem;
+  border: 1px solid #cee5e1;
+  border-radius: 1rem;
+  color: #143c3c;
+  background: #fff;
+  overflow: auto;
+}
+
+.patient-scan-dialog::backdrop { background: rgb(13 39 42 / 65%); }
+.patient-scan-dialog video,
+.patient-scan-full-grid img { display: block; width: 100%; max-height: 24rem; object-fit: contain; border-radius: .65rem; background: #eff7f6; }
+.patient-scan-full-grid figure { margin: 0; }
+.patient-scan-full-grid figcaption { margin-block-start: .4rem; text-align: center; }
+.patient-scan-doctor-note { white-space: pre-wrap; overflow-wrap: anywhere; }

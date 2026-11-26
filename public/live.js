@@ -28,16 +28,23 @@ function toast(message) { const box = $("#toast"); box.textContent = message; bo
 function showError(error) { toast(error.message || "خطایی رخ داد"); }
 function modal(heading, content) { $("#modal-title").textContent = heading; $("#modal-body").innerHTML = content; $("#modal-layer").hidden = false; DantoPlanner.hydrateDates($("#modal-body")); }
 function closeModal() { $("#modal-layer").hidden = true; $("#modal-body").innerHTML = ""; }
-function showShell(which) { for (const id of ["login-screen", "doctor-app", "patient-detail", "patient-app"]) $(`#${id}`).hidden = id !== which; }
+function showShell(which) {
+  if (which !== "patient-app" && !$("#patient-app").hidden) {
+    PicoPatientScan.teardown();
+    PicoPatientPreferences.reset();
+    $("#patient-content").replaceChildren();
+  }
+  for (const id of ["login-screen", "doctor-app", "patient-detail", "patient-app"]) $(`#${id}`).hidden = id !== which; }
 async function authSubmit(event) {
   event.preventDefault();
   const button = $("#login-submit"); button.disabled = true;
   const password = $("#login-pass").value;
   const data = { identifier: $("#login-id").value, password };
   $("#auth-error").hidden = true;
+  $("#auth-form").setAttribute("aria-busy", "true");
   try { const result = await api("login", data); state.user = result.user; history.replaceState({}, "", "/danto.html"); await enter(); }
   catch (error) { $("#auth-error").textContent = error.message; $("#auth-error").hidden = false; }
-  finally { button.disabled = false; }
+  finally { button.disabled = false; $("#auth-form").removeAttribute("aria-busy"); }
 }
 async function enter() {
   if (!state.user) return showShell("login-screen");
@@ -51,7 +58,12 @@ async function enter() {
   } else {
     $("#patient-date").textContent = date(Date.now());
     $(".patient-avatar").textContent = initial(state.user.name);
-    showShell("patient-app"); await loadPatientData(); if(state.user.username && !state.profile?.personal_completed_at) state.patientView="profile"; await renderPatient();
+    PicoPatientScan.attach({ state, imageUrl, date, onError: showError, modal });
+    state.patientView = "home";
+    state.scanStepId = null;
+    showShell("patient-app");
+    await Promise.all([loadPatientData(), PicoPatientPreferences.load({ state, api, toast })]);
+    await renderPatient();
   }
   await refreshNotifications();
 }
@@ -61,6 +73,7 @@ async function loadPatientData() {
   const [steps, scans, messages, record, rewards, notes] = await Promise.all([api("steps", null, { patientId: id }), api("scans", null, { patientId: id }), api("messages", null, { patientId: id }), api(state.user.role === "doctor" ? "patient.record" : "patient.personal", null, { patientId: id }), api("rewards",null,{patientId:id}), state.user.role === "doctor" ? api("notes", null, {patientId:id}) : Promise.resolve({notes:[]})]);
   state.rewards=rewards; state.steps = steps.steps; state.notes = notes.notes; state.scans = scans.scans; state.messages = messages.messages;
   state.profile = record?.profile ?? null; state.schedule = record?.schedule ?? record?.profile ?? null; state.files = record?.files ?? [];
+  state.doctorName = record?.doctorName ?? null;
   await PicoPortal.load();
 }
 async function refreshNotifications() {
@@ -81,11 +94,15 @@ function compareHtml() {
   return `<div class="panel"><h2>مقایسه تصاویر قبل و بعد</h2><p class="muted">دو تصویر را انتخاب کنید تا کنار هم ببینید. برای مقایسه دقیق‌تر زاویه‌های یکسان را انتخاب کنید.</p><div class="compare-grid"><div><label for="compare-before">تصویر قبل</label><select id="compare-before">${options}</select><img id="compare-before-image" src="${imageUrl(images[images.length - 1].id)}" alt="تصویر قبل"></div><div><label for="compare-after">تصویر بعد</label><select id="compare-after">${options}</select><img id="compare-after-image" src="${imageUrl(images[0].id)}" alt="تصویر بعد"></div></div></div>`;
 }
 function syncCompare() { for (const side of ["before", "after"]) { const selector = $(`#compare-${side}`); if (!selector) continue; if (side === "before") selector.value = selector.options[selector.options.length - 1].value; $(`#compare-${side}-image`).src = imageUrl(selector.value); } }
+function chatMessagesHtml() {
+  return `${state.messages.length ? state.messages.map(message => `<article id="message-${escapeHtml(message.id)}" class="bubble ${message.sender_id === state.user.id ? "me" : ""}">${message.kind === "urgent" ? `<b class="urgent-label">فوری</b>` : ""}${PicoPortal.messageExtras(message)}<div>${escapeHtml(message.body)}</div><small>${time(message.created_at)}${message.sender_id === state.user.id ? ` · ${message.read_at ? "دیده شد" : "ارسال شد"}` : ""}</small>${PicoPortal.messageActions(message)}</article>`).join("") : empty("هنوز پیامی ردوبدل نشده است.")}`;
+}
 function chatHtml() {
   const isPatient = state.user.role === "patient";
   const messageTextId = "message-text-" + state.user.role;
+  const partner = isPatient ? state.doctorName || "پزشک" : "بیمار";
   const hint = isPatient ? "پیام‌های فوری در پنل با برچسب مشخص می‌شوند. برای وضعیت پزشکی اورژانسی از خدمات اورژانس استفاده کنید." : "پیام‌های فوری بیمار با برچسب مشخص می‌شوند. پاسخ شما به‌صورت پیام معمولی ارسال می‌شود.";
-  return `<div class="panel"><h2>گفت‌وگو با ${isPatient ? "پزشک" : "بیمار"}</h2><p class="muted">${hint}</p><div class="chat">${state.messages.length ? state.messages.map(message => `<article id="message-${escapeHtml(message.id)}" class="bubble ${message.sender_id === state.user.id ? "me" : ""}">${message.kind === "urgent" ? `<b class="urgent-label">فوری</b>` : ""}${PicoPortal.messageExtras(message)}<div>${escapeHtml(message.body)}</div><small>${time(message.created_at)}${message.sender_id === state.user.id ? ` · ${message.read_at ? "دیده شد" : "ارسال شد"}` : ""}</small>${PicoPortal.messageActions(message)}</article>`).join("") : empty("هنوز پیامی ردوبدل نشده است.")}</div><form id="message-form" class="message-compose">${PicoPortal.composer()}<label for="${messageTextId}">پیام جدید</label><textarea id="${messageTextId}" maxlength="2000" required placeholder="متن پیام را بنویسید..."></textarea>${isPatient ? '<label class="check-line"><input type="checkbox" id="message-urgent"> پیام فوری</label>' : ''}<button class="primary" type="submit">ارسال پیام</button></form></div>`;
+  return `<div class="panel"><h2>گفت‌وگو با ${escapeHtml(partner)}</h2><p class="muted">${hint}</p><div class="chat" data-chat-messages role="log" aria-label="پیام‌ها">${chatMessagesHtml()}</div><form id="message-form" class="message-compose">${PicoPortal.composer()}<label for="${messageTextId}">پیام جدید</label><textarea id="${messageTextId}" maxlength="2000" required placeholder="متن پیام را بنویسید..."></textarea>${isPatient ? '<label class="check-line"><input type="checkbox" id="message-urgent"> پیام فوری</label>' : ''}<button class="primary" type="submit">ارسال پیام</button></form></div>`;
 }
 async function renderDoctor() {
   showShell("doctor-app");
@@ -189,17 +206,33 @@ async function renderDetail() {
 function comparisonPreviewHtml(){const images=state.scans.map(s=>s.images.find(i=>i.view==='front')||s.images[0]).filter(Boolean);return images.length>=2?'<div class="comparison-preview"><figure><img src="'+imageUrl(images.at(-1).id)+'" alt="اسکن اولیه"><figcaption>قبل</figcaption></figure><figure><img src="'+imageUrl(images[0].id)+'" alt="اسکن اخیر"><figcaption>بعد</figcaption></figure></div>':empty('برای مقایسه، دو اسکن ثبت‌شده لازم است.');}
 
 async function renderPatient() {
+  PicoPatientScan.teardown();
   showShell("patient-app");
-  document.querySelectorAll("[data-patient-view]").forEach(el => el.classList.toggle("active", el.dataset.patientView === state.patientView));
-  const headings = { home: `سلام\n${state.user.name.trim().split(/\s+/)[0]}`, roadmap: "مسیر درمان من", scans: "اسکن‌ها", messages: "پیام‌ها", profile: "حساب من", intake: "پرونده سلامت", education: "آموزش و مراقبت", store: "فروشگاه" };
+  const navigationView = state.patientView.startsWith("scan-") ? "scans" : state.patientView;
+  document.querySelectorAll(".patient-rail [data-patient-view], .bottom-nav [data-patient-view]").forEach(button => {
+    const active = button.dataset.patientView === navigationView;
+    button.classList.toggle("active", active);
+    if (active) button.setAttribute("aria-current", "page");
+    else button.removeAttribute("aria-current");
+  });
+  const headings = { home: `سلام\n${state.user.name.trim().split(/\s+/)[0]}`, roadmap: "مسیر درمان من", scans: "اسکن‌ها", "scan-history": "اسکن‌های قبلی", "scan-practice": "اسکن آزمایشی", messages: "پیام‌ها", profile: "حساب من", intake: "پرونده سلامت", education: "آموزش و مراقبت", store: "فروشگاه" };
   $("#patient-page-title").textContent = headings[state.patientView];
   const root = $("#patient-content");
-  if (state.patientView === "home") { root.innerHTML = DantoRewards.render(state,false,true) + patientHomeHtml().replace('<div class="patient-welcome">',PicoPortal.intakeCard()+'<div class="patient-welcome">') + PicoPortal.home();
+  if (state.patientView === "home") { root.innerHTML = DantoRewards.render(state,false,true) + patientHomeHtml().replace('<div class="patient-welcome">',PicoPortal.intakeCard()+'<div class="patient-welcome">') + PicoPatientPreferences.renderHome() + PicoPortal.home();
   } else if (state.patientView === "roadmap") root.innerHTML = DantoRewards.render(state) + PicoPortal.roadmapLayout(DantoPlanner.calendar(state.steps,state.planView,false), title("برنامه گام‌به‌گام", "مراحل را در بازه مجاز پزشک انجام دهید؛ اسکن با ارسال تصویر و تأیید پزشک تکمیل می‌شود."), '<div class="panel">'+roadmapHtml(false)+'</div>');
-  else if (state.patientView === "scans") { root.innerHTML = title("ارسال و مرور اسکن‌ها", "عکس‌های درمان فقط برای شما و پزشک‌تان قابل مشاهده‌اند.") + PicoPortal.scanIntro() + `<form id="scan-form" class="panel"><h2>اسکن جدید</h2>${DantoRewards.scanChoice(state)}<p class="muted">حداقل یک تصویر JPG، PNG یا WebP تا ۱۰ مگابایت انتخاب کنید.</p><div class="upload-grid">${[["front","روبرو"],["right","سمت راست"],["left","سمت چپ"]].map(([key,label]) => `<label class="upload-field">${label}<input type="file" name="${key}" accept="image/jpeg,image/png,image/webp"><span id="file-${key}">انتخاب تصویر</span></label>`).join("")}</div><button class="primary" type="submit">ارسال برای پزشک</button></form>${title("اسکن‌های قبلی")}${scanGallery()}${title("مقایسه تصاویر")}${compareHtml()}`; syncCompare(); }
+  else if (["scans", "scan-history", "scan-practice"].includes(state.patientView)) {
+    root.innerHTML = PicoPatientScan.render({
+      view: state.patientView,
+      scanChoiceHtml: state.patientView === "scans" ? DantoRewards.scanChoice(state) : "",
+      compareHtml: state.patientView === "scan-history" ? compareHtml() : "",
+      urgentSubject: PicoPortal.urgentSubject(),
+    });
+    syncCompare();
+  }
   else if (state.patientView === "messages") { root.innerHTML = chatHtml(); await api("messages.read", { patientId: state.user.id }); }
-  else if (state.patientView === "profile") root.innerHTML = PicoPortal.intakeCard() + patientIntakeHtml() + '<div id="settings-root" style="margin-top:15px"></div><button class="patient-profile-logout" data-logout>خروج از حساب</button>';
+  else if (state.patientView === "profile") root.innerHTML = PicoPortal.intakeCard() + PicoPortal.intakeSummaryButton() + PicoPatientPreferences.renderProfile() + patientIntakeHtml() + '<div id="settings-root" style="margin-top:15px"></div><button class="patient-profile-logout" data-logout>خروج از حساب</button>';
   else await PicoPortal.render(state.patientView, root);
+  PicoPatientScan.activate(root);
   PicoPortal.afterRender();
   if (state.patientView === "profile") await renderSettings($("#settings-root"));
 }
@@ -319,7 +352,14 @@ async function savePlanDelete(id,series){
 }
 function patientHomeHtml(){
   const next=state.steps.find(s=>!s.completed_at&&!s.paused_at),scan=state.steps.find(s=>!s.completed_at&&!s.paused_at&&s.event_type==='scan'),visit=state.steps.find(s=>!s.completed_at&&!s.paused_at&&s.event_type==='visit'),latest=state.scans[0],p=state.schedule||{},aligner=state.steps.filter(s=>s.completed_at&&s.event_type==='aligner').at(-1)?.aligner_no;
-  return (!state.profile?.personal_completed_at ? '<section class="intake-callout"><div><b>اطلاعات تماس و مدارک</b><p>اطلاعات تماس و مدارک موجود را در حساب من ثبت کنید.</p></div><button class="primary small" data-patient-view="profile">تکمیل پرونده</button></section>' : '') + '<div class="patient-profile-card"><span class="patient-profile-avatar">'+escapeHtml(initial(state.user.name))+'</span><div><h2>'+escapeHtml(state.user.name)+'</h2><p>'+escapeHtml(state.user.username||state.profile?.phone||state.user.email||'')+'</p></div><button class="link-btn" data-patient-view="profile">حساب من</button></div><div class="patient-welcome"><div class="scan-callout"><div class="patient-scan-symbol"><svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M3 12h18"/><path d="M8 8h8v8H8Z"/></svg><span><svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span></div><span class="scan-date">نوبت اسکن بعدی</span><h2>'+date(scan?.due_at??p.next_scan_at)+'</h2><button class="link-btn" data-patient-view="scans">شروع اسکن ←</button></div><button class="roadmap-teaser" data-patient-view="roadmap"><span class="roadmap-teaser-icon"><svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8"/></svg></span><div><b>نقشه راه درمان</b><small>مسیر کامل اسکن‌ها و ویزیت‌ها</small></div><span>←</span></button></div><section class="patient-metrics"><h2>آمار '+escapeHtml(state.user.name)+'</h2>'+(p.treatment_type==='aligner'?'<div><span>شماره الاینر فعلی</span><strong>'+(aligner?number(aligner)+' از '+number(p.aligner_count):'ثبت نشده')+'</strong></div>':'')+'<div><span>تعداد کل اسکن‌ها</span><strong>'+number(state.scans.length)+'</strong></div><div><span>مراحل انجام‌شده</span><strong>'+number(completed())+' از '+number(state.steps.length)+'</strong></div><div><span>امتیاز من</span><strong>'+number(points())+'</strong></div></section><div class="patient-grid"><section class="panel"><div class="row"><h2>مرحله بعدی</h2><button class="link-btn" data-patient-view="roadmap">مشاهده مسیر</button></div>'+(next?'<b>'+escapeHtml(next.title)+'</b><p>'+escapeHtml(next.detail)+'</p><small>'+date(next.due_at)+'</small>':empty('مرحله بازی وجود ندارد.'))+'</section>'+((visit?.due_at??p.next_visit_at)?'<section class="panel"><h2>ویزیت بعدی</h2><b>'+date(visit?.due_at??p.next_visit_at)+'</b></section>':'')+'<section class="panel"><div class="row"><h2>اسکن‌های قبلی</h2><button class="link-btn" data-patient-view="scans">قبلی‌ها</button></div>'+(latest?'<div class="recent-scan-images">'+latest.images.map(i=>'<button class="image-button" data-view-image="'+i.id+'"><img src="'+imageUrl(i.id)+'" alt="تصویر اسکن"></button>').join('')+'</div>':empty('هنوز اسکن ثبت نشده است.'))+'</section></div>';
+  const measuredScans = state.steps.filter(step => step.event_type === "scan" && step.completed_at && step.on_time != null);
+  const onTime = measuredScans.filter(step => Number(step.on_time) === 1).length;
+  const scanRate = measuredScans.length ? number(Math.round(onTime * 100 / measuredScans.length)) + "٪" : "—";
+  const nextScanTime = scan?.due_at ?? p.next_scan_at;
+  const canStartScan = scan && Date.now() >= DantoRewards.start(scan) && !state.scans.some(item => item.step_id === scan.id && item.status === "new");
+  const reference = state.profile?.national_id;
+  const identityLabel = reference ? '<small class="patient-masked-id">کد ملی: <bdi dir="ltr">••••••' + escapeHtml(reference.slice(-4)) + '</bdi></small>' : '';
+  return (!state.profile?.personal_completed_at ? '<section class="intake-callout"><div><b>اطلاعات تماس و مدارک</b><p>اطلاعات تماس و مدارک موجود را در حساب من ثبت کنید.</p></div><button class="primary small" data-patient-view="profile">تکمیل پرونده</button></section>' : '') + '<div class="patient-profile-card"><span class="patient-profile-avatar">'+escapeHtml(initial(state.user.name))+'</span><div><h2>'+escapeHtml(state.user.name)+'</h2><p>'+escapeHtml(state.user.username||state.profile?.phone||state.user.email||'')+'</p>'+identityLabel+'</div><button class="link-btn" data-patient-view="profile">حساب من</button></div><div class="patient-welcome"><div class="scan-callout"><div class="patient-scan-symbol"><svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M8 3H5a2 2 0 0 0-2 2v3m13-5h3a2 2 0 0 1 2 2v3M3 16v3a2 2 0 0 0 2 2h3m8 0h3a2 2 0 0 0 2-2v-3M3 12h18"/><path d="M8 8h8v8H8Z"/></svg><span><svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg></span></div><span class="scan-date">نوبت اسکن بعدی</span><h2>'+date(nextScanTime)+'</h2><button class="link-btn" '+(canStartScan?'data-scan-step="'+escapeHtml(scan.id)+'"':'data-patient-view="scans"')+'>شروع اسکن</button></div><button class="roadmap-teaser" data-patient-view="roadmap"><span class="roadmap-teaser-icon"><svg class="panel-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><circle cx="6" cy="5" r="2"/><circle cx="18" cy="19" r="2"/><path d="M8 5h8a4 4 0 0 1 0 8H8a3 3 0 0 0 0 6h8"/></svg></span><div><b>نقشه راه درمان</b><small>مسیر کامل اسکن‌ها و ویزیت‌ها</small></div><span>←</span></button></div><section class="patient-metrics"><h2>آمار '+escapeHtml(state.user.name)+'</h2>'+(p.treatment_type==='aligner'?'<div><span>شماره الاینر فعلی</span><strong>'+(aligner?number(aligner)+' از '+number(p.aligner_count):'ثبت نشده')+'</strong></div>':'')+'<div><span>تعداد کل اسکن‌ها</span><strong>'+number(state.scans.length)+'</strong></div><div><span>اسکن‌های به‌موقع</span><strong title="از اسکن‌های برنامه‌ریزی‌شده و تأییدشده">'+scanRate+'</strong></div><div><span>مراحل انجام‌شده</span><strong>'+number(completed())+' از '+number(state.steps.length)+'</strong></div><div><span>امتیاز من</span><strong>'+number(points())+'</strong></div></section><div class="patient-grid"><section class="panel"><div class="row"><h2>مرحله بعدی</h2><button class="link-btn" data-patient-view="roadmap">مشاهده مسیر</button></div>'+(next?'<b>'+escapeHtml(next.title)+'</b><p>'+escapeHtml(next.detail)+'</p><small>'+date(next.due_at)+'</small>':empty('مرحله بازی وجود ندارد.'))+'</section>'+((visit?.due_at??p.next_visit_at)?'<section class="panel"><h2>ویزیت بعدی</h2><b>'+date(visit?.due_at??p.next_visit_at)+'</b></section>':'')+'<section class="panel"><div class="row"><h2>اسکن‌های قبلی</h2><button class="link-btn" data-patient-view="scan-history">همه اسکن‌ها</button></div>'+(latest?'<div class="recent-scan-images">'+latest.images.map(i=>'<img src="'+imageUrl(i.id)+'" loading="lazy" alt="تصویر آخرین اسکن">').join('')+'</div><button type="button" class="link-btn" data-patient-scan-details="'+escapeHtml(latest.id)+'">جزئیات آخرین اسکن</button>':empty('هنوز اسکن ثبت نشده است.'))+'</section></div>';
 }
 document.addEventListener('change',event=>{if(event.target.name==='eventType'&&event.target.closest('#plan-event-form')){$('#plan-aligner-field').hidden=event.target.value!=='aligner';$('#plan-event-form input[name=title]').value=DantoPlanner.types[event.target.value];}});
 
@@ -328,7 +368,7 @@ document.addEventListener("click", async event => {
   const target = event.target.closest("button, tr[data-id], [data-plan-day]"); if (!target) return;
   try {
     if(target.dataset.rewardsAction){const a=target.dataset.rewardsAction;return modal(({preferences:'ظاهر و هدف شخصی',rules:'قوانین امتیاز بیمار',correct:'اصلاح امتیاز',history:'ریز امتیازها'})[a],a==='preferences'?DantoRewards.preferences(state.rewards):a==='rules'?DantoRewards.ruleForm(state.rewards):a==='correct'?DantoRewards.correctionForm():DantoRewards.history(state.rewards));}
-    if(target.dataset.scanStep){closeModal();state.scanStepId=target.dataset.scanStep;state.patientView='scans';return renderPatient();}
+    if(target.dataset.scanStep){closeModal();PicoPortal.clearUrgent();state.scanStepId=target.dataset.scanStep;state.patientView='scans';return renderPatient();}
     if(target.dataset.pauseStep){await api('plan.pause',{patientId:state.patientId,stepId:target.dataset.pauseStep,paused:target.dataset.paused!=='true'});await loadPatientData();await renderDetail();return toast('وضعیت مرحله ذخیره شد.');}
     if(target.id==='toggle-patient-filters'){state.filtersOpen=!state.filtersOpen;$('#patient-filter-panel').hidden=!state.filtersOpen;return;}
     if(target.dataset.filterGroup){state[target.dataset.filterGroup]=target.dataset.filterValue;$('#patient-filter-panel').outerHTML=patientFiltersHtml();$('#patient-rows').innerHTML=patientRows();return;}
@@ -341,12 +381,12 @@ document.addEventListener("click", async event => {
     if(target.id==='delete-plan-event'){if(!confirm('این رویداد از برنامه حذف شود؟'))return;await savePlanDelete(target.dataset.id,false);return;}
     if(target.id==='delete-plan-series'){if(!confirm('همه رویدادهای انجام‌نشده این برنامه تکرارشونده حذف شوند؟'))return;await savePlanDelete(target.dataset.id,true);return;}
     if(target.id === "copy-account") {const inputs=[...document.querySelectorAll('.credential-receipt input')];try{await navigator.clipboard.writeText('نام کاربری: '+inputs[0].value+'\nرمز عبور اولیه: '+inputs[1].value);toast('اطلاعات ورود کپی شد.');}catch{toast('اطلاعات را از کادر بالا کپی کنید.');}return;}
-    if (target.id === "toggle-pass") { $("#login-pass").type = $("#login-pass").type === "password" ? "text" : "password"; return; }
+    if (target.id === "toggle-pass") { const showing = $("#login-pass").type === "password"; $("#login-pass").type = showing ? "text" : "password"; target.setAttribute("aria-pressed", String(showing)); return; }
     if (target.hasAttribute("data-logout")) { await api("logout", {}); state.user = null; state.patientId = null; state.patients = []; $("#auth-form").reset(); closeModal(); showShell("login-screen"); return; }
     if (target.classList.contains("mobile-menu")) return $(".sidebar").classList.toggle("open");
     if (target.dataset.patientFilter) { state.patientFilter = target.dataset.patientFilter; document.querySelectorAll("[data-patient-filter]").forEach(el => el.classList.toggle("active", el.dataset.patientFilter === state.patientFilter)); $("#patient-rows").innerHTML = patientRows(); return; }
     if (target.dataset.doctorView) { if (state.doctorView === "wizard" && wizardDirty() && !confirm("اطلاعات واردشده ذخیره نشده است. خارج می‌شوید؟")) return; state.doctorView = target.dataset.doctorView; $(".sidebar").classList.remove("open"); return renderDoctor(); }
-    if (target.dataset.patientView) { if (state.patientView === target.dataset.patientView) return; state.patientView = target.dataset.patientView; return renderPatient(); }
+    if (target.dataset.patientView) { if (state.patientView === target.dataset.patientView) return; if (state.patientView === "scans") { PicoPortal.clearUrgent(); state.scanStepId = null; } state.patientView = target.dataset.patientView; window.scrollTo({top:0,behavior:"instant"}); return renderPatient(); }
     if (target.dataset.openPatient || target.dataset.id) { closeModal(); return openPatient(target.dataset.openPatient || target.dataset.id, target.dataset.openTab || "overview"); }
     if (target.dataset.detailTab) { if (state.detailTab === target.dataset.detailTab) return; state.detailTab = target.dataset.detailTab; return renderDetail(); }
     if (target.id === "detail-back") return renderDoctor();
@@ -396,7 +436,7 @@ document.addEventListener("submit", async event => {
     else if (form.id === "step-form") { const dueAt = DantoPlanner.at(form.elements.namedItem("dueAt").value); await api("step.create", { patientId: state.patientId, title: form.elements.namedItem("title").value, detail: form.elements.namedItem("detail").value, dueAt }); closeModal(); await loadPatientData(); await renderDetail(); toast("مرحله جدید اضافه شد."); }
     else if (form.id === "review-form") { await api("scan.review", { patientId: state.patientId, scanId: form.dataset.scanId, note: form.elements.namedItem("note").value, decision:form.elements.decision.value }); closeModal(); await loadPatientData(); await renderDetail(); toast("نظر پزشک ثبت شد."); }
     else if (form.id === "message-form") { await api("message", { patientId: myPatientId(), text: $("textarea", form).value, kind: state.user.role === "patient" && $("#message-urgent", form)?.checked ? "urgent" : "normal", replyToId: PicoPortal.replyId() }); PicoPortal.messageSent(); await loadPatientData(); if (state.user.role === "doctor") await renderDetail(); else await renderPatient(); toast("پیام ارسال شد."); }
-    else if (form.id === "scan-form") { const data = new FormData(form); for (const view of ["front", "right", "left"]) { const file = data.get(view); if (file instanceof File && !file.name && !file.size) data.delete(view); } data.append("op", "scan.create"); await api("scan.create", data); state.scanStepId=null; const urgentSent=PicoPortal.scanSent(); if(urgentSent)state.patientView="messages"; await loadPatientData(); await renderPatient(); toast(urgentSent ? "گزارش فوری همراه تصویر برای پزشک ارسال شد." : "تصاویر برای پزشک ارسال شدند."); }
+    else if (form.id === "scan-form") { const data = new FormData(form); for (const view of ["front", "right", "left"]) { const file = data.get(view); if (file instanceof File && !file.name && !file.size) data.delete(view); } data.append("op", "scan.create"); await api("scan.create", data); state.scanStepId=null; const urgentSent=PicoPortal.scanSent(); state.patientView=urgentSent ? "messages" : "scan-history"; await loadPatientData(); await renderPatient(); toast(urgentSent ? "گزارش فوری همراه تصویر برای پزشک ارسال شد." : "تصاویر برای پزشک ارسال شدند."); }
     else if (form.id === "settings-form") { const settings = Object.fromEntries(["messages","scans","roadmap"].map(key => [key, form.elements[key].checked])); await api("settings", { settings }); toast("تنظیمات ذخیره شد."); }
   } catch (error) { showError(error); }
   finally { if (button) button.disabled = false; }
@@ -406,4 +446,29 @@ document.addEventListener("input", event => { if (event.target.id === "patient-s
 document.addEventListener("change", event => { if(event.target.name==='mode'&&event.target.closest('#reward-preferences-form')){const box=event.target.form.querySelector('[data-child-accessories]');if(box)box.hidden=event.target.value!=='child'&&!(event.target.value==='auto'&&state.rewards.mode==='child');}  if(event.target.id==="patient-sort"){state.patientSort=event.target.value;$("#patient-rows").innerHTML=patientRows();} if (event.target.id === "compare-before" || event.target.id === "compare-after") $(`#${event.target.id}-image`).src = imageUrl(event.target.value); if (event.target.name === "treatmentType" && event.target.closest("#patient-profile-form")) { const aligner = event.target.value === "aligner"; $(".aligner-count-field",event.target.form).hidden = !aligner; $(".aligner-count-field input",event.target.form).required = aligner; } if (event.target.type === "file") { const label = document.getElementById(`file-${event.target.name}`); if (label) label.textContent = event.target.files[0]?.name || "انتخاب تصویر"; if (event.target.name.startsWith("file:")) { const list = event.target.closest(".record-upload-slot")?.querySelector("[data-selected-files]"); if(list){(list.previewUrls||[]).forEach(url=>URL.revokeObjectURL(url));list.previewUrls=[];list.innerHTML=[...event.target.files].map(file=>{const src=file.type.startsWith('image/')?URL.createObjectURL(file):'';if(src)list.previewUrls.push(src);return '<div class="selected-file-preview">'+(src?'<img src="'+src+'" alt="پیش‌نمایش فایل">':'<span>▣</span>')+'<span>'+escapeHtml(file.name)+'</span></div>';}).join('')||'فایلی انتخاب نشده است.';} } } if (event.target.name === "category" && event.target.closest("#patient-file-form")) { const slot = PATIENT_FILE_SLOTS.find(item => item[0] === event.target.value); if (slot) { const picker = $("#patient-file-form input[type=file]"); picker.accept = slot[3]; picker.value = ""; } } });
 $("#modal-layer").addEventListener("click", event => { if (event.target.id === "modal-layer") closeModal(); });
 api("me").then(async result => { state.user = result.user; await enter(); }).catch(() => showShell("login-screen"));
-setInterval(async () => { if (!state.user || document.hidden) return; await refreshNotifications(); if (state.user.role === "patient" && state.patientView === "messages") { await loadPatientData(); await renderPatient(); } if (state.user.role === "doctor" && state.patientId && state.detailTab === "communication" && !$("#patient-detail").hidden) { await loadPatientData(); await renderDetail(); } }, 30000);
+async function refreshChat() {
+  const user = state.user;
+  if (!user) return;
+  const viewingMessages = user.role === "patient"
+    ? state.patientView === "messages" && !$("#patient-app").hidden
+    : state.detailTab === "communication" && !$("#patient-detail").hidden;
+  const patientId = myPatientId();
+  const list = $(user.role === "patient" ? "#patient-content [data-chat-messages]" : "#detail-content [data-chat-messages]");
+  if (!viewingMessages || !patientId || !list) return;
+  const { messages } = await api("messages", null, { patientId });
+  if (state.user !== user || myPatientId() !== patientId || !list.isConnected || list.closest("[hidden]")) return;
+  if (JSON.stringify(messages) !== JSON.stringify(state.messages)) {
+    const nearBottom = list.scrollHeight - list.scrollTop - list.clientHeight < 60;
+    state.messages = messages;
+    list.innerHTML = chatMessagesHtml();
+    if (nearBottom) list.scrollTop = list.scrollHeight;
+  }
+  if (messages.some(message => message.sender_id !== user.id && !message.read_at)) {
+    await api("messages.read", { patientId });
+  }
+}
+setInterval(async () => {
+  if (!state.user || document.hidden) return;
+  await refreshNotifications();
+  try { await refreshChat(); } catch (error) { console.warn(error); }
+}, 30000);
